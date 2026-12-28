@@ -6,6 +6,7 @@ import re
 import shutil
 import tempfile
 from contextlib import ExitStack
+from pathlib import Path
 from tarfile import TarFile, TarInfo
 from typing import IO, TYPE_CHECKING
 from zipfile import ZipFile, ZipInfo
@@ -67,11 +68,20 @@ class FileInContainer(File):
         if self._concrete_path and os.path.isfile(self._concrete_path):
             return open(self._concrete_path, "rb")
 
-        file_path = os.path.join(
-            self.parent_file.container_temp_root, self.path_in_container
+        real_temp_root = Path(os.path.realpath(self.parent_file.container_temp_root))
+        real_file_path = Path(
+            os.path.realpath(os.path.join(real_temp_root, self.path_in_container))
         )
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        tf = open(file_path, "wb")  # noqa: SIM115
+
+        if real_file_path == real_temp_root or not real_file_path.is_relative_to(
+            real_temp_root
+        ):
+            raise ValueError(
+                f"Refusing to extract {self.path_in_container!r} from {self.parent_file.path!r}: "
+                f"path is outside the extraction directory"
+            )
+        real_file_path.parent.mkdir(parents=True, exist_ok=True)
+        tf = open(str(real_file_path), "wb")  # noqa: SIM115
         self.extract(tf)
         tf.seek(0)
         self._concrete_path = tf.name
