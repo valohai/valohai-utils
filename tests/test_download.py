@@ -4,9 +4,11 @@ import sys
 import uuid
 
 import pytest
+import requests
 from valohai_cli import settings as settings_module
 
 import valohai
+from valohai.internals.download import download_url
 from valohai.internals.inputs import get_input_info, get_input_vfs
 
 
@@ -154,8 +156,11 @@ def test_datum_url_download(tmpdir, monkeypatch, requests_mock, datum_name):
     assert requests_mock.call_count == 4
 
 
-def test_download_by_input_id(vte, use_test_config_dir, requests_mock):
-    filename = "t10k-images-idx3-ubyte.gz"
+@pytest.mark.parametrize(
+    "filename",
+    ["t10k-images-idx3-ubyte.gz", "dataset/subfolder/t10k-images-idx3-ubyte.gz"],
+)
+def test_download_by_input_id(vte, use_test_config_dir, requests_mock, filename):
     input_id = str(uuid.uuid4())
     input_request_url = "http://example.com/input-request/"
     download_url = f"https://valohai-mnist.s3.amazonaws.com/{filename}"
@@ -237,3 +242,27 @@ def test_download_by_input_id(vte, use_test_config_dir, requests_mock):
     with open(local_filename) as local_file:
         file_contents = local_file.read()
     assert file_contents == "I was downloaded by valohai-utils"
+
+
+def test_failed_download_preserves_existing_file(tmp_path, monkeypatch):
+    target = tmp_path / "dataset" / "input.txt"
+    target.parent.mkdir()
+    target.write_bytes(b"previous data")
+    response = requests.Response()
+    response.status_code = 200
+    closed = []
+
+    def interrupted_content(_chunk_size):
+        yield b"partial replacement"
+        raise requests.ConnectionError("interrupted stream")
+
+    monkeypatch.setattr(response, "iter_content", interrupted_content)
+    monkeypatch.setattr(response, "close", lambda: closed.append(True))
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: response)
+
+    with pytest.raises(requests.ConnectionError, match="interrupted stream"):
+        download_url("https://example.test/input.txt", str(target), force_download=True)
+
+    assert target.read_bytes() == b"previous data"
+    assert list(target.parent.iterdir()) == [target]
+    assert closed == [True]

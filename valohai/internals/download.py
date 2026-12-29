@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import contextlib
 import os
-import shutil
 import tempfile
+from pathlib import Path
 from typing import Any
 
 from requests import Response
@@ -110,30 +110,34 @@ def _do_download(url: str, path: str) -> None:
             f"The `requests` module must be available for download support (attempting to download {url})"
         ) from ie
 
-    tmp_path = tempfile.NamedTemporaryFile().name  # noqa (TODO: fix)
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     print(f"Downloading {url} -> {path}")  # noqa
-    r = requests.get(url, stream=True)
-    r.raise_for_status()
-    total = int(r.headers["content-length"]) if "content-length" in r.headers else None
-    try:
-        from tqdm import tqdm
 
-        prog = tqdm(total=total, unit="iB", unit_scale=True)
-    except ImportError:
-        prog = contextlib.nullcontext()  # type: ignore
+    # Stage on the destination filesystem so a completed download can replace
+    # the old file atomically, even when the system temporary directory is elsewhere.
+    with tempfile.TemporaryDirectory(
+        prefix=".valohai-download-", dir=destination.parent
+    ) as staging_dir:
+        staged_file = Path(staging_dir) / "content"
+        with requests.get(url, stream=True) as response:
+            response.raise_for_status()
+            content_length = response.headers.get("content-length")
+            total = int(content_length) if content_length is not None else None
+            try:
+                from tqdm import tqdm
 
-    with prog as prog, open(tmp_path, "wb") as f:
-        for chunk in r.iter_content(1048576):
-            if prog:
-                prog.update(len(chunk))
-            f.write(chunk)
-    try:
-        os.replace(tmp_path, path)
-    except OSError:
-        # different filesystems, for example a tmp filesystem, Docker volume, etc
-        if os.path.isfile(path):
-            os.remove(path)
-        shutil.copy(tmp_path, path)
+                progress = tqdm(total=total, unit="iB", unit_scale=True)
+            except ImportError:
+                progress = contextlib.nullcontext()  # type: ignore
+
+            with progress as bar, staged_file.open("wb") as output:
+                for chunk in response.iter_content(1048576):
+                    if bar:
+                        bar.update(len(chunk))
+                    output.write(chunk)
+
+        staged_file.replace(destination)
 
 
 def request_download_urls(input_id: str) -> dict[str, str]:
