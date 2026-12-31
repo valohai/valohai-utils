@@ -112,3 +112,39 @@ def test_zip_no_mangling(use_test_config_dir):
         "blerp/blonk/asdf.jpg",
     ):
         assert any(p.endswith(suffix) for p in paths)
+
+
+def test_local_input_cache_empty_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VH_INPUTS_DIR", raising=False)
+    monkeypatch.delenv("VH_JOB_ID", raising=False)
+    folder = tmp_path / ".valohai" / "inputs" / "mystep" / "images" / "nested"
+    folder.mkdir(parents=True)
+    image = folder / "cached.jpg"
+    image.write_bytes(b"cached")
+
+    valohai.prepare(step="mystep", default_inputs={"images": "", "absent": ""})
+    images = valohai.inputs("images")
+    assert images.path() is not None
+    assert os.path.samefile(images.path(), image)
+    with images.stream("nested/*.jpg") as stream:
+        assert stream.read() == b"cached"
+    assert not images.path("*.txt")
+    assert valohai.inputs("absent").path(default="fallback") == "fallback"
+
+
+def test_local_input_cache_does_not_override_supplied_inputs(tmp_path, monkeypatch):
+    monkeypatch.setenv("VH_INPUTS_DIR", str(tmp_path))
+    folder = tmp_path / "images"
+    folder.mkdir()
+    (folder / "old.jpg").write_bytes(b"stale")
+
+    valohai.prepare(step="mystep", default_inputs={"images": {"default": []}})
+    assert valohai.inputs("images").path() == str(folder / "old.jpg")
+
+    valohai.prepare(step="mystep", default_inputs={"images": "missing/*.jpg"})
+    assert not valohai.inputs("images").path()
+
+    monkeypatch.setenv("VH_JOB_ID", "remote")
+    valohai.prepare(step="mystep", default_inputs={"images": ""})
+    assert not valohai.inputs("images").path()
