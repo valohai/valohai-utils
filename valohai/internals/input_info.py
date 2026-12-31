@@ -58,9 +58,16 @@ class FileInfo:
 
 
 class InputInfo:
-    def __init__(self, files: Iterable[FileInfo], input_id: str | None = None):
+    def __init__(
+        self,
+        files: Iterable[FileInfo],
+        input_id: str | None = None,
+        *,
+        empty_default: bool = False,
+    ):
         self.files = list(files)
         self.input_id = input_id
+        self.empty_default = empty_default
 
     def is_downloaded(self) -> bool:
         if not self.files:
@@ -126,4 +133,4 @@ class InputInfo:
                     )
                 )
 
-        return cls(files=files)
+        return cls(files=files, empty_default=not urls_and_paths)
