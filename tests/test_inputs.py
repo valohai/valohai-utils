@@ -1,6 +1,33 @@
 import os
 
+import pytest
+from requests.exceptions import InvalidSchema
+
 import valohai
+from valohai.internals import global_state
+
+
+@pytest.fixture
+def empty_input_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("VH_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("VH_INPUTS_DIR", str(tmp_path / "inputs"))
+    monkeypatch.setattr("sys.argv", ["train.py"])
+    yield
+    global_state.flush_global_state()
+
+
+def test_unsupported_input_url_suggests_checking_step_config(empty_input_config):
+    valohai.prepare(step="train", default_inputs={"images": "s3://bucket/file"})
+    with pytest.raises(InvalidSchema, match=r"images.*valohai\.yaml"):
+        valohai.inputs("images").path()
+
+
+def test_https_adapter_error_keeps_original_message(empty_input_config, requests_mock):
+    url = "https://example.org/file"
+    requests_mock.get(url, exc=InvalidSchema("Missing dependencies for SOCKS support."))
+    valohai.prepare(step="train", default_inputs={"images": url})
+    with pytest.raises(InvalidSchema, match="Missing dependencies for SOCKS support"):
+        valohai.inputs("images").path()
 
 
 def test_get_input_paths(use_test_config_dir):
