@@ -5,6 +5,7 @@ import os
 from collections.abc import Iterable
 from typing import Any
 
+from requests.exceptions import InvalidSchema
 from valohai_yaml.utils import listify
 
 from valohai.internals.download import download_url, request_download_urls
@@ -87,7 +88,18 @@ class InputInfo:
                     if not file.is_downloaded():
                         file.download_url = filenames_to_urls[file.name]
             for f in self.files:
-                f.download(path, force_download=(download == DownloadType.ALWAYS))
+                try:
+                    f.download(path, force_download=(download == DownloadType.ALWAYS))
+                except InvalidSchema as exc:
+                    if self.input_id or (f.download_url or "").lower().startswith(
+                        ("http://", "https://", "datum://")
+                    ):
+                        raise
+                    raise InvalidSchema(
+                        f"Cannot download input {name!r} directly. Check that the input is "
+                        "defined for this step in valohai.yaml. For local runs, use a "
+                        "local file or an HTTP(S) URL."
+                    ) from exc
 
     @classmethod
     def from_json_data(cls, json_data: dict[str, Any]) -> InputInfo:
